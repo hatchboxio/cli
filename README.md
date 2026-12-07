@@ -4,11 +4,12 @@ Deploy and manage your [Hatchbox](https://hatchbox.io) apps from the terminal: o
 console, run a migration, follow logs and deploy without looking up a server's IP.
 
 ```sh
-brew install hatchboxio/tap/hatchbox
+brew install --cask hatchboxio/tap/hatchbox
 ```
 
 Or download a binary for macOS, Linux or Windows from the
-[releases](https://github.com/hatchboxio/cli/releases).
+[releases](https://github.com/hatchboxio/cli/releases). The binaries aren't signed, so on macOS
+run `xattr -d com.apple.quarantine hatchbox` once after downloading one directly.
 
 ## Sign in
 
@@ -54,8 +55,8 @@ Or name the app with `-a`. `HATCHBOX_APP` and `HATCHBOX_ENV` set defaults.
 The SSH commands use your own `ssh`, keys and agent, through the cluster's jump server when
 it has one. Your SSH key needs to be on the app's account in Hatchbox, which puts it on every
 server. They pick a server with the worker or cron role when there is one; `--server` picks
-another. Your app's own arguments go after `--` when they start with a dash, like
-`hatchbox run -- ls -la`.
+another (`hatchbox status` lists them). When the command you run has its own flags, put it
+after `--`, like `hatchbox run -- ls -la`.
 
 ## Development
 

@@ -22,7 +22,7 @@ checksum:
 changelog:
   use: github-native
 
-# brew install hatchboxio/tap/hatchbox
+# brew install --cask hatchboxio/tap/hatchbox
 homebrew_casks:
   - name: hatchbox
     repository:
@@ -30,7 +30,6 @@ homebrew_casks:
       name: homebrew-tap
     homepage: https://hatchbox.io
     description: Deploy and manage your Hatchbox apps from the terminal
-    license: MIT
     # The binary isn't notarized, so macOS would refuse to run a quarantined download
     hooks:
       post:
