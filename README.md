@@ -21,6 +21,14 @@ This opens Hatchbox in your browser to approve the CLI. If your browser is on an
 computer (say you're connected over SSH), paste the address from the "Return to your app"
 page into the terminal.
 
+Where you can't paste into the terminal (a command run by an agent, say), `hatchbox login`
+prints the sign-in page and exits. Approve it, then finish within 10 minutes with the address
+from the "Return to your app" page, in single quotes:
+
+```sh
+hatchbox login 'http://127.0.0.1:53124/callback?code=...'
+```
+
 For CI, set `HATCHBOX_API_TOKEN` to a personal API token instead.
 
 ## Which app

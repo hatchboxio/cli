@@ -271,3 +271,28 @@ func TestGoroutinesSharingAStoreRefreshOnce(t *testing.T) {
 		t.Errorf("refreshed %d times, want 1", n)
 	}
 }
+
+func TestPastedRefusesAnExpiredSignIn(t *testing.T) {
+	_, p := (&OAuth{Host: "https://hatchbox.io"}).Start()
+	address := p.RedirectURI + "?" + url.Values{"code": {"good-code"}, "state": {p.State}}.Encode()
+	if _, err := p.Pasted(address); err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	p.ExpiresAt = time.Now().Add(-time.Second)
+	if _, err := p.Pasted(address); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("expired: %v", err)
+	}
+}
+
+func TestFinishExplainsAUsedCode(t *testing.T) {
+	server := newFakeServer(t)
+	o := &OAuth{Host: server.URL, HTTP: server.Client()}
+	_, p := o.Start()
+	q, err := p.Pasted(p.RedirectURI + "?" + url.Values{"code": {"used-code"}, "state": {p.State}, "iss": {server.URL}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Finish(context.Background(), p, q); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Errorf("err = %v", err)
+	}
+}

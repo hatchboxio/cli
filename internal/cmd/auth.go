@@ -18,14 +18,22 @@ import (
 func newLogin() *cobra.Command {
 	var withToken bool
 	cmd := &cobra.Command{
-		Use:   "login",
+		Use:   "login [address]",
 		Short: "Sign in to Hatchbox in your browser",
 		Long: `Sign in to Hatchbox in your browser.
 
-Without a browser (an SSH session, CI), use --token and paste a personal API token, or set
-HATCHBOX_API_TOKEN instead of signing in.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+When your browser is on another computer, paste the address from Hatchbox's "Return to your
+app" page into the terminal. Where you can't paste (a command run by an agent, say), hatchbox
+login prints the sign-in page and exits; approve it, then finish with that address in quotes:
+
+  hatchbox login 'http://127.0.0.1:...'
+
+For CI, set HATCHBOX_API_TOKEN, or use --token and paste a personal API token.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if withToken && len(args) > 0 {
+				return usageError{errors.New("--token reads the token from stdin, not an address")}
+			}
 			s, err := newSession()
 			if err != nil {
 				return err
@@ -35,9 +43,14 @@ HATCHBOX_API_TOKEN instead of signing in.`,
 			}
 
 			var c auth.Credential
-			if withToken {
+			switch {
+			case withToken:
 				c, err = readToken(cmd, s.host)
-			} else {
+			case len(args) == 1:
+				c, err = finishLogin(cmd.Context(), s, args[0])
+			case s.oauth.Paste == nil:
+				return startLogin(cmd, s)
+			default:
 				c, err = s.oauth.Login(cmd.Context(), stderr(cmd))
 			}
 			if err != nil {
@@ -72,6 +85,37 @@ HATCHBOX_API_TOKEN instead of signing in.`,
 	}
 	cmd.Flags().BoolVar(&withToken, "token", false, "read a personal API token from stdin instead of opening the browser")
 	return cmd
+}
+
+// startLogin saves a sign-in for a later hatchbox login to finish, for when this one can't
+// read the address pasted from the browser.
+func startLogin(cmd *cobra.Command, s *session) error {
+	authorizeURL, p := s.oauth.Start()
+	if err := s.store.Locked(func() error { return s.store.PutPending(s.host, p) }); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout(cmd), "Open this address in your browser to sign in to %s:\n\n  %s\n\n", s.host, authorizeURL)
+	fmt.Fprintf(stdout(cmd), "Then copy the address from the \"Return to your app\" page and run, within %d minutes:\n\n  hatchbox login '<that address>'\n", int(auth.PendingTimeout.Minutes()))
+	return nil
+}
+
+func finishLogin(ctx context.Context, s *session, address string) (auth.Credential, error) {
+	p, ok, err := s.store.GetPending(s.host)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	if !ok {
+		return auth.Credential{}, errors.New("no sign-in is waiting for that address; run hatchbox login first")
+	}
+	q, err := p.Pasted(address)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	// Once the address matches, its code gets used, so it can't be tried again
+	if err := s.store.Locked(func() error { return s.store.DeletePending(s.host) }); err != nil {
+		return auth.Credential{}, err
+	}
+	return s.oauth.Finish(ctx, p, q)
 }
 
 func readToken(cmd *cobra.Command, host string) (auth.Credential, error) {
@@ -115,6 +159,9 @@ func newLogout() *cobra.Command {
 			var c auth.Credential
 			var ok bool
 			err = s.store.Locked(func() error {
+				if err := s.store.DeletePending(s.host); err != nil {
+					return err
+				}
 				c, ok, err = s.store.Get(s.host)
 				if err != nil || !ok {
 					return err

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -30,6 +31,10 @@ const Scopes = "apps:read apps:write clusters:read logs:read accounts:read users
 
 // LoginTimeout is how long `hatchbox login` waits for the browser.
 const LoginTimeout = 5 * time.Minute
+
+// PendingTimeout is how long a sign-in started with Start waits for its second step, as long
+// as Hatchbox keeps the authorization code.
+const PendingTimeout = 10 * time.Minute
 
 // ErrInvalidGrant means the refresh token no longer works (revoked, expired or reused), so
 // the user has to sign in again.
@@ -56,17 +61,8 @@ func (o *OAuth) Login(ctx context.Context, out io.Writer) (Credential, error) {
 	}
 	defer listener.Close()
 
-	verifier, state := randomString(32), randomString(16)
 	redirectURI := fmt.Sprintf("http://%s/callback", listener.Addr())
-	authorizeURL := o.Host + "/oauth/authorize?" + url.Values{
-		"response_type":         {"code"},
-		"client_id":             {ClientID},
-		"redirect_uri":          {redirectURI},
-		"scope":                 {Scopes},
-		"state":                 {state},
-		"code_challenge":        {challenge(verifier)},
-		"code_challenge_method": {"S256"},
-	}.Encode()
+	authorizeURL, verifier, state := o.authorize(redirectURI)
 
 	fmt.Fprintf(out, "Opening %s to sign in. If the browser doesn't open, visit:\n\n  %s\n\n", o.Host, authorizeURL)
 	if o.Paste != nil {
@@ -82,6 +78,77 @@ func (o *OAuth) Login(ctx context.Context, out io.Writer) (Credential, error) {
 	if err != nil {
 		return Credential{}, err
 	}
+	return o.exchange(ctx, code, verifier, redirectURI)
+}
+
+// Pending is a sign-in started by Start, waiting for the address the browser was sent to.
+type Pending struct {
+	Verifier    string    `json:"verifier"`
+	State       string    `json:"state"`
+	RedirectURI string    `json:"redirect_uri"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// Start begins a sign-in that a later run finishes, for when this one can't wait for the
+// browser or read a pasted address. Nothing listens on the redirect: Hatchbox's "Return to
+// your app" page shows the address to copy, and the port only has to be unlikely to be in use.
+func (o *OAuth) Start() (authorizeURL string, p Pending) {
+	p.RedirectURI = fmt.Sprintf("http://127.0.0.1:%d/callback", 49152+mathrand.IntN(16384))
+	authorizeURL, p.Verifier, p.State = o.authorize(p.RedirectURI)
+	p.ExpiresAt = time.Now().Add(PendingTimeout)
+	return authorizeURL, p
+}
+
+// Pasted reads the address pasted from the "Return to your app" page. An error means it isn't
+// this sign-in's, so the sign-in keeps waiting for the right one.
+func (p Pending) Pasted(address string) (url.Values, error) {
+	if time.Now().After(p.ExpiresAt) {
+		return nil, errors.New("that sign-in expired; run hatchbox login again")
+	}
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Scheme+"://"+u.Host+u.Path != p.RedirectURI {
+		return nil, errors.New("that isn't the address from the \"Return to your app\" page for the sign-in hatchbox login started")
+	}
+	q := u.Query()
+	switch q.Get("state") {
+	case "":
+		return nil, errors.New("that address is cut short; wrap it in single quotes: hatchbox login '<address>'")
+	case p.State:
+		return q, nil
+	default:
+		return nil, errors.New("that address is from a different sign-in; use the one from the last hatchbox login")
+	}
+}
+
+// Finish trades the callback Pasted accepted for a credential.
+func (o *OAuth) Finish(ctx context.Context, p Pending, q url.Values) (Credential, error) {
+	result, _ := o.callback(q, p.State)
+	if result.err != nil {
+		return Credential{}, result.err
+	}
+	c, err := o.exchange(ctx, result.code, p.Verifier, p.RedirectURI)
+	if errors.Is(err, ErrInvalidGrant) {
+		return Credential{}, errors.New("that address expired or was already used; run hatchbox login again")
+	}
+	return c, err
+}
+
+// authorize builds the sign-in page's address, with a new PKCE verifier and state.
+func (o *OAuth) authorize(redirectURI string) (authorizeURL, verifier, state string) {
+	verifier, state = randomString(32), randomString(16)
+	authorizeURL = o.Host + "/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {ClientID},
+		"redirect_uri":          {redirectURI},
+		"scope":                 {Scopes},
+		"state":                 {state},
+		"code_challenge":        {challenge(verifier)},
+		"code_challenge_method": {"S256"},
+	}.Encode()
+	return authorizeURL, verifier, state
+}
+
+func (o *OAuth) exchange(ctx context.Context, code, verifier, redirectURI string) (Credential, error) {
 	return o.token(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
