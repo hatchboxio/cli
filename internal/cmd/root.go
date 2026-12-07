@@ -44,6 +44,10 @@ func run(args []string, out, errOut io.Writer) int {
 	if err == nil {
 		return 0
 	}
+	var remote exitCode
+	if errors.As(err, &remote) {
+		return int(remote)
+	}
 	fmt.Fprintln(errOut, err)
 	var lookup *apps.Error
 	var usage usageError
@@ -76,7 +80,11 @@ func newRoot() *cobra.Command {
 	root.PersistentFlags().BoolVar(&g.noInput, "no-input", false, "never ask; fail instead")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 
-	root.AddCommand(newLogin(), newLogout(), newWhoami(), newInfo(g))
+	root.AddCommand(newLogin(), newLogout(), newWhoami(), newInfo(g),
+		newRemote(g, "console", "[args…]", "Open a Rails console on one of the app's servers", false),
+		newRemote(g, "rails", "args…", "Run bin/rails with the app's environment, like hatchbox rails db:migrate:status", false),
+		newRemote(g, "run", "[--] command [args…]", "Run a command once with the app's environment", true),
+		newShell(g), newSSH(g), newLogs(g), newDeploy(g), newRestart(g), newStatus(g), newOpen(g))
 	for _, sub := range root.Commands() {
 		if sub.Args != nil {
 			sub.Args = usageArgs(sub.Args)

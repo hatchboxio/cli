@@ -3,10 +3,13 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/hatchboxio/cli/internal/ssh"
 )
 
 func newInfo(g *globals) *cobra.Command {
@@ -16,14 +19,31 @@ func newInfo(g *globals) *cobra.Command {
 		Short: "Show an app's environment, repository and last deploy",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			s, err := newSession()
+			s, app, err := sessionApp(cmd, g)
 			if err != nil {
 				return err
 			}
-			app, err := s.resolveApp(cmd.Context(), g)
+			cluster, err := s.client.Cluster(cmd.Context(), app.ClusterID)
 			if err != nil {
 				return err
 			}
+			processes, err := s.client.Processes(cmd.Context(), app.ID)
+			if err != nil {
+				return err
+			}
+			domains, err := s.client.Domains(cmd.Context(), app.ID)
+			if err != nil {
+				return err
+			}
+			servers := ssh.Servers(cluster.Servers, processes)
+			var domainNames, serverNames []string
+			for _, d := range domains {
+				domainNames = append(domainNames, d.Name)
+			}
+			for _, server := range servers {
+				serverNames = append(serverNames, server.Name)
+			}
+
 			if asJSON {
 				return json.NewEncoder(stdout(cmd)).Encode(map[string]any{
 					"schema":          1,
@@ -35,6 +55,12 @@ func newInfo(g *globals) *cobra.Command {
 					"branch":          app.Branch,
 					"last_deploy_sha": app.LastDeploySHA,
 					"last_deploy_at":  app.LastDeployAt,
+					"maintenance":     app.Maintenance,
+					"cluster":         cluster.Name,
+					"strategy":        cluster.DeployStrategy,
+					"servers":         serverNames,
+					"domains":         domainNames,
+					"dashboard_url":   app.DashboardURL,
 				})
 			}
 
@@ -51,6 +77,10 @@ func newInfo(g *globals) *cobra.Command {
 			if app.Maintenance {
 				fmt.Fprintf(w, "  Maintenance\ton\n")
 			}
+			fmt.Fprintf(w, "  Cluster\t%s (%s)\n", cluster.Name, cluster.DeployStrategy)
+			fmt.Fprintf(w, "  Servers\t%s\n", orNone(serverNames))
+			fmt.Fprintf(w, "  Domains\t%s\n", orNone(domainNames))
+			fmt.Fprintf(w, "  Dashboard\t%s\n", app.DashboardURL)
 			return w.Flush()
 		},
 	}
@@ -63,4 +93,11 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+func orNone(list []string) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	return strings.Join(list, ", ")
 }
