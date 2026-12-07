@@ -150,7 +150,9 @@ func appRepoPath(a api.App) string {
 }
 
 // SameRepository reports whether two apps deploy from the same repository.
-func SameRepository(a, b api.App) bool { return appRepoPath(a) == appRepoPath(b) }
+func SameRepository(a, b api.App) bool {
+	return appRepoPath(a) != "" && appRepoPath(a) == appRepoPath(b)
+}
 
 func label(a api.App, withAccount bool) string {
 	if withAccount {

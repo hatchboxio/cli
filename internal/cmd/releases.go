@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -28,7 +30,7 @@ func newReleases(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			releases, err := s.releases(cmd.Context(), app)
+			releases, err := s.releases(cmd.Context(), app, 20)
 			if err != nil {
 				return err
 			}
@@ -38,7 +40,7 @@ func newReleases(g *globals) *cobra.Command {
 			w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
 			for _, r := range releases {
 				live := ""
-				if r.CommitSHA == app.LastDeploySHA {
+				if r.CommitSHA != "" && r.CommitSHA == app.LastDeploySHA {
 					live = "live"
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", short(r.CommitSHA), r.CreatedAt.Local().Format(time.DateTime), r.Username, live, r.Description)
@@ -61,19 +63,37 @@ func newRollback(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			releases, err := s.releases(cmd.Context(), app)
+			prefix := ""
+			if len(args) == 1 {
+				prefix = strings.ToLower(args[0])
+				if !shaPrefix.MatchString(prefix) {
+					return usageError{fmt.Errorf("%s isn't a commit. Use at least 4 characters of one from hatchbox releases", args[0])}
+				}
+			}
+			releases, err := s.releases(cmd.Context(), app, 100)
 			if err != nil {
 				return err
 			}
 			var release *api.Log
 			for _, r := range releases {
-				if len(args) == 0 && r.CommitSHA != app.LastDeploySHA || len(args) == 1 && strings.HasPrefix(r.CommitSHA, args[0]) {
+				switch {
+				case r.CommitSHA == "":
+				case prefix == "" && r.CommitSHA != app.LastDeploySHA:
 					release = &r
+				case prefix != "" && strings.HasPrefix(r.CommitSHA, prefix):
+					if release != nil && release.CommitSHA != r.CommitSHA {
+						return usageError{fmt.Errorf("%s matches more than one release. Use more of the commit", args[0])}
+					}
+					if release == nil {
+						release = &r
+					}
+				}
+				if prefix == "" && release != nil {
 					break
 				}
 			}
 			switch {
-			case release == nil && len(args) == 0:
+			case release == nil && prefix == "":
 				return fmt.Errorf("%s has no earlier release to go back to", app.Name)
 			case release == nil:
 				return usageError{fmt.Errorf("%s has no release %s. See hatchbox releases", app.Name, args[0])}
@@ -110,6 +130,9 @@ func newPromote(g *globals) *cobra.Command {
 				return err
 			}
 
+			if from.ID == to.ID {
+				return usageError{fmt.Errorf("%s can't be promoted to itself", from.Name)}
+			}
 			sha := from.LastDeploySHA
 			if sha == "" {
 				return fmt.Errorf("%s has no successful deploy to promote", from.Name)
@@ -120,6 +143,9 @@ func newPromote(g *globals) *cobra.Command {
 			}
 			if len(deploys) > 0 && deploys[0].State != "completed" {
 				return fmt.Errorf("%s's latest deploy is %s, so it isn't running what it last deployed. Promote once it has deployed", from.Name, deploys[0].State)
+			}
+			if len(deploys) > 0 && deploys[0].CommitSHA != "" && deploys[0].CommitSHA != sha {
+				return fmt.Errorf("%s deployed %s just now. Run promote again to promote it", from.Name, short(deploys[0].CommitSHA))
 			}
 			if !apps.SameRepository(from, to) {
 				return fmt.Errorf("%s deploys %s but %s deploys %s", from.Name, from.RepoPath, to.Name, to.RepoPath)
@@ -153,7 +179,7 @@ func newPromote(g *globals) *cobra.Command {
 	return cmd
 }
 
-// appIn finds the repository's app in environment, or the named one.
+// appIn finds the repository's app in environment, or the named one, which has to be in it.
 func (s *session) appIn(ctx context.Context, g *globals, environment, name string) (api.App, error) {
 	q := *g
 	q.environment, q.app = environment, name
@@ -161,15 +187,23 @@ func (s *session) appIn(ctx context.Context, g *globals, environment, name strin
 	if err != nil {
 		return api.App{}, err
 	}
+	if !strings.EqualFold(app.Environment, environment) {
+		return api.App{}, usageError{fmt.Errorf("%s deploys to %s, not %s", app.Name, app.Environment, environment)}
+	}
 	full, err := s.client.App(ctx, app.ID)
 	full.Account = app.Account
 	return full, err
 }
 
-func (s *session) releases(ctx context.Context, app api.App) ([]api.Log, error) {
+func (s *session) releases(ctx context.Context, app api.App, limit int) ([]api.Log, error) {
 	var releases []api.Log
-	return releases, s.client.Get(ctx, fmt.Sprintf("/api/v1/apps/%d/logs?releases=true&limit=20", app.ID), &releases)
+	return releases, s.client.Get(ctx, fmt.Sprintf("/api/v1/apps/%d/logs?releases=true&limit=%d", app.ID, limit), &releases)
 }
+
+var (
+	shaPrefix = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
+	fullSHA   = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+)
 
 type ancestry int
 
@@ -179,19 +213,29 @@ const (
 	unknown
 )
 
-// ancestor reports whether old is an ancestor of new in the repository in this directory.
+// ancestor reports whether old is an ancestor of new in the repository in this directory,
+// using only the commits it already has: no fetching, no prompts.
 func ancestor(old, new string) ancestry {
+	git := func(args ...string) *exec.Cmd {
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+		return cmd
+	}
 	for _, sha := range []string{old, new} {
-		if exec.Command("git", "cat-file", "-e", sha+"^{commit}").Run() != nil {
+		if !fullSHA.MatchString(sha) || git("cat-file", "-e", sha+"^{commit}").Run() != nil {
 			return unknown
 		}
 	}
-	err := exec.Command("git", "merge-base", "--is-ancestor", old, new).Run()
+	err := git("merge-base", "--is-ancestor", old, new).Run()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
 		return isAncestor
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		// A shallow clone can be missing the commits in between
+		if out, _ := git("rev-parse", "--is-shallow-repository").Output(); strings.TrimSpace(string(out)) == "true" {
+			return unknown
+		}
 		return notAncestor
 	}
 	return unknown
@@ -201,16 +245,18 @@ func ancestor(old, new string) ancestry {
 // hosts Hatchbox connects to.
 func compareURL(repoURL, old, new string) string {
 	u, err := url.Parse(repoURL)
-	if err != nil || u.Scheme != "https" {
+	if err != nil || u.Scheme != "https" || u.User != nil || !fullSHA.MatchString(old) || !fullSHA.MatchString(new) {
 		return ""
 	}
-	switch u.Host {
+	host := strings.ToLower(u.Host)
+	repo := "https://" + host + strings.TrimSuffix(strings.TrimRight(u.EscapedPath(), "/"), ".git")
+	switch host {
 	case "github.com":
-		return repoURL + "/compare/" + old + "..." + new
+		return repo + "/compare/" + old + "..." + new
 	case "gitlab.com":
-		return repoURL + "/-/compare/" + old + "..." + new
+		return repo + "/-/compare/" + old + "..." + new
 	case "bitbucket.org":
-		return repoURL + "/branches/compare/" + new + "%0D" + old
+		return repo + "/branches/compare/" + new + "%0D" + old
 	}
 	return ""
 }

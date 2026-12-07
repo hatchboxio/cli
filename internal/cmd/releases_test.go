@@ -84,14 +84,14 @@ func TestPromoteRefusesToGoBackwardsWithoutForce(t *testing.T) {
 
 func TestRollbackGoesBackOneRelease(t *testing.T) {
 	var deployed string
-	app := map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop", "last_deploy_sha": "ccc333"}
+	app := map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop", "last_deploy_sha": "ccc3330"}
 	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
 		"GET /api/v1/accounts/1/apps": jsonHandler([]any{app}),
 		"GET /api/v1/apps/10/logs": func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("releases") != "true" {
 				t.Errorf("query %q", r.URL.RawQuery)
 			}
-			jsonHandler([]any{map[string]any{"commit_sha": "ccc333"}, map[string]any{"commit_sha": "ccc333"}, map[string]any{"commit_sha": "bbb222"}, map[string]any{"commit_sha": "aaa111"}})(w, r)
+			jsonHandler([]any{map[string]any{"commit_sha": "ccc3330"}, map[string]any{"commit_sha": "ccc3330"}, map[string]any{"commit_sha": "bbb2220"}, map[string]any{"commit_sha": "aaa1110"}})(w, r)
 		},
 		"POST /api/v1/apps/10/deploy": func(w http.ResponseWriter, r *http.Request) {
 			var params map[string]string
@@ -100,10 +100,10 @@ func TestRollbackGoesBackOneRelease(t *testing.T) {
 			w.Write([]byte(`{"id": 77}`))
 		},
 	}})
-	if code := run([]string{"rollback", "-a", "shop", "--detach"}, io.Discard, io.Discard); code != 0 || deployed != "bbb222" {
+	if code := run([]string{"rollback", "-a", "shop", "--detach"}, io.Discard, io.Discard); code != 0 || deployed != "bbb2220" {
 		t.Errorf("exit %d, deployed %q", code, deployed)
 	}
-	if code := run([]string{"rollback", "-a", "shop", "--detach", "aaa"}, io.Discard, io.Discard); code != 0 || deployed != "aaa111" {
+	if code := run([]string{"rollback", "-a", "shop", "--detach", "AAA1"}, io.Discard, io.Discard); code != 0 || deployed != "aaa1110" {
 		t.Errorf("rollback aaa: exit %d, deployed %q", code, deployed)
 	}
 	if code := run([]string{"rollback", "-a", "shop", "zzz"}, io.Discard, io.Discard); code != 2 {
@@ -112,16 +112,61 @@ func TestRollbackGoesBackOneRelease(t *testing.T) {
 }
 
 func TestCompareURL(t *testing.T) {
+	old, new := "aaaaaaa", "bbbbbbb"
 	cases := map[string]string{
-		"https://github.com/acme/shop":    "https://github.com/acme/shop/compare/a...b",
-		"https://gitlab.com/acme/shop":    "https://gitlab.com/acme/shop/-/compare/a...b",
-		"https://bitbucket.org/acme/shop": "https://bitbucket.org/acme/shop/branches/compare/b%0Da",
-		"":                                "",
-		"https://git.example.com/acme":    "",
+		"https://github.com/acme/shop":         "https://github.com/acme/shop/compare/aaaaaaa...bbbbbbb",
+		"https://GitHub.com/acme/shop.git/":    "https://github.com/acme/shop/compare/aaaaaaa...bbbbbbb",
+		"https://gitlab.com/acme/shop":         "https://gitlab.com/acme/shop/-/compare/aaaaaaa...bbbbbbb",
+		"https://bitbucket.org/acme/shop":      "https://bitbucket.org/acme/shop/branches/compare/bbbbbbb%0Daaaaaaa",
+		"https://x:token@github.com/acme/shop": "",
+		"":                                     "",
+		"https://git.example.com/acme":         "",
 	}
 	for repo, want := range cases {
-		if got := compareURL(repo, "a", "b"); got != want {
+		if got := compareURL(repo, old, new); got != want {
 			t.Errorf("compareURL(%q) = %q, want %q", repo, got, want)
 		}
+	}
+	if got := compareURL("https://github.com/acme/shop", "main", new); got != "" {
+		t.Errorf("a ref instead of a commit: %q", got)
+	}
+}
+
+func TestRollbackRefusesAnAmbiguousCommit(t *testing.T) {
+	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
+		"GET /api/v1/accounts/1/apps": jsonHandler([]any{map[string]any{"id": 10, "name": "shop", "last_deploy_sha": "abcd0001"}}),
+		"GET /api/v1/apps/10/logs": jsonHandler([]any{
+			map[string]any{"commit_sha": "abcd0001"}, map[string]any{"commit_sha": ""}, map[string]any{"commit_sha": "abcd0002"}, map[string]any{"commit_sha": "abcd0003"},
+		}),
+	}})
+	var errOut strings.Builder
+	if code := run([]string{"rollback", "-a", "shop", "abcd"}, io.Discard, &errOut); code != 2 || !strings.Contains(errOut.String(), "more than one") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	}
+}
+
+func TestPromoteChecksNamedAppsAreInTheirEnvironments(t *testing.T) {
+	var deployed string
+	promoteFake(t, "aaaaaaa", "bbbbbbb", &deployed)
+	var errOut strings.Builder
+	code := run([]string{"promote", "staging", "production", "--from-app", "shop", "--to-app", "shop-staging"}, io.Discard, &errOut)
+	if code != 2 || deployed != "" || !strings.Contains(errOut.String(), "shop deploys to production, not staging") {
+		t.Errorf("exit %d, deployed %q, stderr %q", code, deployed, errOut.String())
+	}
+}
+
+func TestPromoteStopsWhenTheSourceJustDeployedSomethingElse(t *testing.T) {
+	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
+		"GET /api/v1/accounts/1/apps": jsonHandler([]any{
+			map[string]any{"id": 11, "name": "shop-staging", "environment": "staging", "repo_path": "acme/shop", "last_deploy_sha": "aaaaaaa"},
+			map[string]any{"id": 10, "name": "shop", "environment": "production", "repo_path": "acme/shop", "last_deploy_sha": "bbbbbbb"},
+		}),
+		"GET /api/v1/apps/11":      jsonHandler(map[string]any{"id": 11, "name": "shop-staging", "environment": "staging", "repo_path": "acme/shop", "last_deploy_sha": "aaaaaaa"}),
+		"GET /api/v1/apps/10":      jsonHandler(map[string]any{"id": 10, "name": "shop", "environment": "production", "repo_path": "acme/shop", "last_deploy_sha": "bbbbbbb"}),
+		"GET /api/v1/apps/11/logs": jsonHandler([]any{map[string]any{"state": "completed", "commit_sha": "ccccccc"}}),
+	}})
+	var errOut strings.Builder
+	if code := run([]string{"promote", "staging", "production", "--from-app", "shop-staging", "--to-app", "shop"}, io.Discard, &errOut); code != 1 || !strings.Contains(errOut.String(), "deployed ccccccc just now") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
 	}
 }
