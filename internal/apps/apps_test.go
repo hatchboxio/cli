@@ -125,7 +125,7 @@ func TestResolveSeveralAppsInOneEnvironment(t *testing.T) {
 
 func TestResolveByNameAcrossAccounts(t *testing.T) {
 	all := []api.App{shop, otherShop}
-	if _, err := resolve(t, all, Query{App: "shop"}, nil); err == nil || !strings.Contains(err.Error(), "--account") {
+	if _, err := resolve(t, all, Query{App: "shop"}, nil); err == nil || !strings.Contains(err.Error(), "-a 20 ") {
 		t.Errorf("ambiguous name: %v", err)
 	}
 	app, err := resolve(t, all, Query{App: "shop", Account: "client co"}, nil)
@@ -166,5 +166,14 @@ func TestResolveSameNameInTwoAccountsNamesTheAccounts(t *testing.T) {
 	_, err = resolve(t, []api.App{shop, theirs}, Query{RepoPaths: []string{"acme/shop"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), `-a shop --account "Client Co"`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestResolveSameNameNarrowedByEnvironment(t *testing.T) {
+	staging := otherShop
+	staging.Environment = "staging"
+	app, err := resolve(t, []api.App{shop, staging}, Query{App: "shop", Environment: "staging"}, nil)
+	if err != nil || app.ID != staging.ID {
+		t.Errorf("got %v, %v", app.Name, err)
 	}
 }

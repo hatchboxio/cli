@@ -45,14 +45,21 @@ func Resolve(all []api.App, skipped []Skipped, q Query, pick Picker) (api.App, e
 
 	if q.App != "" {
 		found := filter(all, func(a api.App) bool { return matches(q.App, a.Name, a.ID) })
+		if len(found) > 1 && q.Environment != "" {
+			found = filter(found, func(a api.App) bool { return strings.EqualFold(a.Environment, q.Environment) })
+		}
 		switch len(found) {
 		case 0:
 			return fail("No app named %s.", q.App)
 		case 1:
 			return found[0], nil
-		default:
-			return fail("%s is in several accounts: %s. Use --account.", q.App, accountNames(found))
 		}
+		// Names are only unique within a cluster, so tell them apart by id
+		lines := []string{fmt.Sprintf("Several apps are named %s. Pick one by its id:", q.App)}
+		for _, a := range found {
+			lines = append(lines, fmt.Sprintf("  -a %-8d # %s", a.ID, label(a, true)))
+		}
+		return fail("%s", strings.Join(lines, "\n"))
 	}
 
 	if len(q.RepoPaths) == 0 {
@@ -194,14 +201,6 @@ func distinct(apps []api.App, field func(api.App) string) []string {
 }
 
 func environments(apps []api.App) string { return strings.Join(distinctEnvironments(apps), ", ") }
-
-func accountNames(apps []api.App) string {
-	var names []string
-	for _, a := range apps {
-		names = append(names, a.Account.Name)
-	}
-	return strings.Join(names, ", ")
-}
 
 func skippedNote(skipped []Skipped) string {
 	if len(skipped) == 0 {
