@@ -58,7 +58,8 @@ func TestLoginInTwoSteps(t *testing.T) {
 	refused := map[string]string{
 		"cut short by the shell's &": q.Get("redirect_uri") + "?code=good-code",
 		"another sign-in":            q.Get("redirect_uri") + "?code=good-code&state=other",
-		"another redirect":           "http://127.0.0.1:1/callback?" + url.Values{"code": {"good-code"}, "state": {q.Get("state")}}.Encode(),
+		"another redirect":           "http://127.0.0.1:1/callback?" + url.Values{"code": {"good-code"}, "state": {q.Get("state")}, "iss": {server.URL}}.Encode(),
+		"without its iss":            q.Get("redirect_uri") + "?" + url.Values{"code": {"good-code"}, "state": {q.Get("state")}}.Encode(),
 	}
 	for name, address := range refused {
 		var errOut strings.Builder

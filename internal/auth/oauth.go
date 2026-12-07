@@ -99,34 +99,31 @@ func (o *OAuth) Start() (authorizeURL string, p Pending) {
 	return authorizeURL, p
 }
 
-// Pasted reads the address pasted from the "Return to your app" page. An error means it isn't
-// this sign-in's, so the sign-in keeps waiting for the right one.
-func (p Pending) Pasted(address string) (url.Values, error) {
+// Pasted checks the address pasted from the "Return to your app" page and returns its code.
+// An error means it can't be this sign-in's code (mistyped, cut short or from another
+// sign-in), so the sign-in keeps waiting for the right one.
+func (o *OAuth) Pasted(p Pending, address string) (string, error) {
 	if time.Now().After(p.ExpiresAt) {
-		return nil, errors.New("that sign-in expired; run hatchbox login again")
+		return "", errors.New("that sign-in expired; run hatchbox login again")
 	}
 	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || u.Scheme+"://"+u.Host+u.Path != p.RedirectURI {
-		return nil, errors.New("that isn't the address from the \"Return to your app\" page for the sign-in hatchbox login started")
+		return "", errors.New("that isn't the address from the \"Return to your app\" page for the sign-in hatchbox login started")
 	}
 	q := u.Query()
-	switch q.Get("state") {
-	case "":
-		return nil, errors.New("that address is cut short; wrap it in single quotes: hatchbox login '<address>'")
-	case p.State:
-		return q, nil
-	default:
-		return nil, errors.New("that address is from a different sign-in; use the one from the last hatchbox login")
+	result, ok := o.callback(q, p.State)
+	switch {
+	case q.Get("state") == "":
+		return "", errors.New("that address is cut short; wrap it in single quotes: hatchbox login '<address>'")
+	case !ok:
+		return "", errors.New("that address is from a different sign-in; use the one from the last hatchbox login")
 	}
+	return result.code, result.err
 }
 
-// Finish trades the callback Pasted accepted for a credential.
-func (o *OAuth) Finish(ctx context.Context, p Pending, q url.Values) (Credential, error) {
-	result, _ := o.callback(q, p.State)
-	if result.err != nil {
-		return Credential{}, result.err
-	}
-	c, err := o.exchange(ctx, result.code, p.Verifier, p.RedirectURI)
+// Finish trades the code Pasted returned for a credential.
+func (o *OAuth) Finish(ctx context.Context, p Pending, code string) (Credential, error) {
+	c, err := o.exchange(ctx, code, p.Verifier, p.RedirectURI)
 	if errors.Is(err, ErrInvalidGrant) {
 		return Credential{}, errors.New("that address expired or was already used; run hatchbox login again")
 	}

@@ -100,22 +100,28 @@ func startLogin(cmd *cobra.Command, s *session) error {
 }
 
 func finishLogin(ctx context.Context, s *session, address string) (auth.Credential, error) {
-	p, ok, err := s.store.GetPending(s.host)
+	var p auth.Pending
+	var code string
+	// Checked and taken under the lock, so two runs can't both use the code
+	err := s.store.Locked(func() error {
+		var ok bool
+		var err error
+		p, ok, err = s.store.GetPending(s.host)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("no sign-in is waiting for that address; run hatchbox login first")
+		}
+		if code, err = s.oauth.Pasted(p, address); err != nil {
+			return err
+		}
+		return s.store.DeletePending(s.host)
+	})
 	if err != nil {
 		return auth.Credential{}, err
 	}
-	if !ok {
-		return auth.Credential{}, errors.New("no sign-in is waiting for that address; run hatchbox login first")
-	}
-	q, err := p.Pasted(address)
-	if err != nil {
-		return auth.Credential{}, err
-	}
-	// Once the address matches, its code gets used, so it can't be tried again
-	if err := s.store.Locked(func() error { return s.store.DeletePending(s.host) }); err != nil {
-		return auth.Credential{}, err
-	}
-	return s.oauth.Finish(ctx, p, q)
+	return s.oauth.Finish(ctx, p, code)
 }
 
 func readToken(cmd *cobra.Command, host string) (auth.Credential, error) {
