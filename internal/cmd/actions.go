@@ -122,7 +122,7 @@ func newStatus(g *globals) *cobra.Command {
 				if len(deploys) > 0 {
 					out["latest_deploy"] = deploys[0]
 				}
-				var list []process
+				list := []process{}
 				for _, p := range processes {
 					list = append(list, process{p.Name, p.Active, serverNames(p, names)})
 				}
@@ -156,7 +156,7 @@ func newStatus(g *globals) *cobra.Command {
 }
 
 func serverNames(p api.Process, names map[int]string) []string {
-	var list []string
+	list := []string{}
 	for _, id := range p.ServerIDs {
 		list = append(list, names[id])
 	}

@@ -36,7 +36,8 @@ func newInfo(g *globals) *cobra.Command {
 				return err
 			}
 			servers := ssh.Servers(cluster.Servers, processes)
-			var domainNames, serverNames []string
+			// Empty lists stay lists in --json
+			domainNames, serverNames := []string{}, []string{}
 			for _, d := range domains {
 				domainNames = append(domainNames, d.Name)
 			}
