@@ -1,0 +1,40 @@
+version: 2
+
+project_name: hatchbox
+
+builds:
+  - binary: hatchbox
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ldflags: -s -w -X github.com/hatchboxio/cli/internal/version.Version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native
+
+# brew install hatchboxio/tap/hatchbox
+homebrew_casks:
+  - name: hatchbox
+    repository:
+      owner: hatchboxio
+      name: homebrew-tap
+    homepage: https://hatchbox.io
+    description: Deploy and manage your Hatchbox apps from the terminal
+    license: MIT
+    # The binary isn't notarized, so macOS would refuse to run a quarantined download
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/hatchbox"]
+          end

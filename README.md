@@ -1,8 +1,14 @@
 # Hatchbox CLI
 
-Deploy and manage your [Hatchbox](https://hatchbox.io) apps from the terminal.
+Deploy and manage your [Hatchbox](https://hatchbox.io) apps from the terminal: open a Rails
+console, run a migration, follow logs and deploy without looking up a server's IP.
 
-> Early development. Not released yet.
+```sh
+brew install hatchboxio/tap/hatchbox
+```
+
+Or download a binary for macOS, Linux or Windows from the
+[releases](https://github.com/hatchboxio/cli/releases).
 
 ## Sign in
 
@@ -32,8 +38,24 @@ Or name the app with `-a`. `HATCHBOX_APP` and `HATCHBOX_ENV` set defaults.
 
 | Command | |
 |---|---|
+| `hatchbox console` | A Rails console on one of the app's servers (`--sandbox` passes through) |
+| `hatchbox rails db:migrate:status` | `bin/rails` with the app's environment; `hatchbox rails dbconsole` for the database |
+| `hatchbox run -- bin/rake reports:nightly` | Any command, once, with the app's environment |
+| `hatchbox shell` / `hatchbox ssh` | A shell where the app lives, or a plain SSH session as `deploy` |
+| `hatchbox logs [-f] [process…]` | Process logs from every server the app runs on |
+| `hatchbox deploy [--sha sha]` | Deploy and follow the deploy's log |
+| `hatchbox restart [process]` | Restart the app or one process |
+| `hatchbox promote staging production` | Deploy what staging runs to production |
+| `hatchbox releases` / `hatchbox rollback [sha]` | List releases, or deploy an earlier one again |
+| `hatchbox status` / `info` / `open` | Latest deploy and processes, app details, the dashboard page |
 | `hatchbox login` / `logout` / `whoami` | Sign in and out |
-| `hatchbox info` | The app's environment, repository and last deploy |
+| `hatchbox completion bash\|zsh\|fish` | Tab completion |
+
+The SSH commands use your own `ssh`, keys and agent, through the cluster's jump server when
+it has one. Your SSH key needs to be on the app's account in Hatchbox, which puts it on every
+server. They pick a server with the worker or cron role when there is one; `--server` picks
+another. Your app's own arguments go after `--` when they start with a dash, like
+`hatchbox run -- ls -la`.
 
 ## Development
 
