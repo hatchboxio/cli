@@ -47,7 +47,7 @@ type Remote struct {
 // Remotes lists the git remotes of the repository in the current directory, origin first.
 // Outside a repository it returns none.
 func Remotes() []Remote {
-	out, err := exec.Command("git", "config", "--get-regexp", `^remote\..*\.url$`).Output()
+	out, err := exec.Command("git", "config", "--local", "--get-regexp", `^remote\..*\.url$`).Output()
 	if err != nil {
 		return nil
 	}

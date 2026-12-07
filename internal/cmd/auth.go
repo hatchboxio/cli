@@ -63,7 +63,7 @@ HATCHBOX_API_TOKEN instead of signing in.`,
 				_ = s.oauth.Revoke(cmd.Context(), previous.RefreshToken)
 			}
 
-			fmt.Fprintf(stdout(cmd), "Signed in to %s as %s.\n", s.host, user.Name)
+			fmt.Fprintf(stdout(cmd), "Signed in to %s as %s.\n", s.host, user.Label())
 			if !c.Personal() && !strings.Contains(" "+c.Scope+" ", " apps:write ") {
 				fmt.Fprintln(stdout(cmd), "This sign-in is read only, so deploy and restart won't work. Run hatchbox login again and allow full access to change that.")
 			}
@@ -160,7 +160,7 @@ func newWhoami() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(stdout(cmd), "%s on %s\n", user.Name, s.host)
+			fmt.Fprintf(stdout(cmd), "%s on %s\n", user.Label(), s.host)
 			for _, a := range accounts {
 				fmt.Fprintf(stdout(cmd), "  %s\n", a.Name)
 			}

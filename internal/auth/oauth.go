@@ -127,11 +127,17 @@ func (o *OAuth) waitForCode(ctx context.Context, listener net.Listener, state st
 			default:
 				fmt.Fprint(w, "Signed in to Hatchbox. You can close this tab and go back to your terminal.")
 			}
+			// The browser gets the page before Login returns and shuts the server down
+			w.(http.Flusher).Flush()
 			send(result)
 		}),
 	}
 	go server.Serve(listener)
-	defer server.Close()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		server.Shutdown(ctx)
+	}()
 
 	if o.Paste != nil {
 		go func() {
@@ -174,9 +180,10 @@ func (o *OAuth) callback(q url.Values, state string) (result callbackResult, ok 
 		result.err = errors.New("sign-in was cancelled")
 	case q.Get("error") != "":
 		result.err = fmt.Errorf("sign-in failed: %s", firstNonEmpty(q.Get("error_description"), q.Get("error")))
-	case q.Get("iss") != "" && strings.TrimSuffix(q.Get("iss"), "/") != o.Host:
-		// RFC 9207: the code must come from the server we started with
-		result.err = fmt.Errorf("sign-in came back from %s instead of %s", q.Get("iss"), o.Host)
+	case strings.TrimSuffix(q.Get("iss"), "/") != o.Host:
+		// RFC 9207: the code must come from the server we started with. Hatchbox always says
+		// which server it is, so a response without iss is refused too.
+		result.err = fmt.Errorf("sign-in came back from %s instead of %s", firstNonEmpty(q.Get("iss"), "an unknown server"), o.Host)
 	case result.code == "":
 		result.err = errors.New("sign-in came back without a code")
 	}

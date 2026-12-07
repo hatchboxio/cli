@@ -151,3 +151,20 @@ func TestResolveOutsideARepository(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestResolveSameNameInTwoAccountsNamesTheAccounts(t *testing.T) {
+	theirs := api.App{ID: 21, Name: "shop", Environment: "production", RepoPath: "acme/shop", Account: client}
+	var offered []string
+	pick := func(_ string, options []string) (int, error) {
+		offered = options
+		return 1, nil
+	}
+	app, err := resolve(t, []api.App{shop, theirs}, Query{RepoPaths: []string{"acme/shop"}}, pick)
+	if err != nil || app.ID != theirs.ID || strings.Join(offered, "|") != "shop (production, Acme)|shop (production, Client Co)" {
+		t.Fatalf("got %v, %v; offered %v", app.Name, err, offered)
+	}
+	_, err = resolve(t, []api.App{shop, theirs}, Query{RepoPaths: []string{"acme/shop"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), `-a shop --account "Client Co"`) {
+		t.Fatalf("err = %v", err)
+	}
+}

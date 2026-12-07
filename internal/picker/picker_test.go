@@ -35,3 +35,10 @@ func TestEscapeCancels(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestKeysThatArriveTogether(t *testing.T) {
+	m := model{options: []string{"staging", "production"}, cursor: -1}
+	if done, err := m.keys([]byte("\x1b[B\x1b[B\r")); !done || err != nil || m.cursor != 1 {
+		t.Errorf("done = %v, err = %v, cursor = %d", done, err, m.cursor)
+	}
+}

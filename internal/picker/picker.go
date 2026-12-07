@@ -48,7 +48,7 @@ func Pick(title string, options []string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		done, err := m.key(buf[:n])
+		done, err := m.keys(buf[:n])
 		if err != nil {
 			m.clear(out)
 			return 0, err
@@ -65,6 +65,23 @@ func Pick(title string, options []string) (int, error) {
 type model struct {
 	options []string
 	cursor  int // -1 until the user moves
+}
+
+// keys applies what one read returned, which can be several keypresses when they come fast
+// or over a slow connection.
+func (m *model) keys(b []byte) (bool, error) {
+	for len(b) > 0 {
+		n := 1
+		if len(b) >= 3 && b[0] == '\x1b' && (b[1] == '[' || b[1] == 'O') {
+			n = 3
+		}
+		done, err := m.key(b[:n])
+		if done || err != nil {
+			return done, err
+		}
+		b = b[n:]
+	}
+	return false, nil
 }
 
 // key applies one keypress and reports whether a choice was made.

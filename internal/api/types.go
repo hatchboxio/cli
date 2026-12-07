@@ -8,8 +8,17 @@ import (
 
 // User is the signed-in user, from GET /api/v1/me.
 type User struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// Label is how the CLI names the user: their email when Hatchbox sends it, otherwise their name.
+func (u User) Label() string {
+	if u.Email == "" {
+		return u.Name
+	}
+	return u.Name + " <" + u.Email + ">"
 }
 
 // Account is one of the user's accounts, from GET /api/v1/accounts.

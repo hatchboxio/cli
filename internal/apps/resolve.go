@@ -83,10 +83,12 @@ func Resolve(all []api.App, skipped []Skipped, q Query, pick Picker) (api.App, e
 	}
 
 	sortForPicker(candidates)
+	// Apps from different accounts can share a name, so the account tells them apart
+	manyAccounts := len(distinct(candidates, func(a api.App) string { return a.Account.Name })) > 1
 	if pick != nil {
 		labels := make([]string, len(candidates))
 		for i, a := range candidates {
-			labels[i] = label(a)
+			labels[i] = label(a, manyAccounts)
 		}
 		i, err := pick(fmt.Sprintf("Which app? %s deploys to:", repo), labels)
 		if err != nil {
@@ -97,7 +99,11 @@ func Resolve(all []api.App, skipped []Skipped, q Query, pick Picker) (api.App, e
 
 	var lines []string
 	for _, a := range candidates {
-		lines = append(lines, fmt.Sprintf("  -e %-12s -a %s", a.Environment, a.Name))
+		line := fmt.Sprintf("  -e %-12s -a %s", a.Environment, a.Name)
+		if manyAccounts {
+			line += fmt.Sprintf(" --account %q", a.Account.Name)
+		}
+		lines = append(lines, line)
 	}
 	return fail("Which app? %s deploys to:\n%s", repo, strings.Join(lines, "\n"))
 }
@@ -143,7 +149,12 @@ func appRepoPath(a api.App) string {
 	return strings.ToLower(strings.Trim(strings.TrimSuffix(a.RepoPath, ".git"), "/"))
 }
 
-func label(a api.App) string { return fmt.Sprintf("%s (%s)", a.Name, a.Environment) }
+func label(a api.App, withAccount bool) string {
+	if withAccount {
+		return fmt.Sprintf("%s (%s, %s)", a.Name, a.Environment, a.Account.Name)
+	}
+	return fmt.Sprintf("%s (%s)", a.Name, a.Environment)
+}
 
 func matches(query, name string, id int) bool {
 	return strings.EqualFold(query, name) || query == strconv.Itoa(id)
@@ -160,16 +171,21 @@ func filter(apps []api.App, keep func(api.App) bool) []api.App {
 }
 
 func distinctEnvironments(apps []api.App) []string {
+	return distinct(apps, func(a api.App) string { return a.Environment })
+}
+
+// distinct returns the different values of field across apps, sorted.
+func distinct(apps []api.App, field func(api.App) string) []string {
 	seen := map[string]bool{}
-	var envs []string
+	var values []string
 	for _, a := range apps {
-		if !seen[a.Environment] {
-			seen[a.Environment] = true
-			envs = append(envs, a.Environment)
+		if v := field(a); !seen[v] {
+			seen[v] = true
+			values = append(values, v)
 		}
 	}
-	sort.Strings(envs)
-	return envs
+	sort.Strings(values)
+	return values
 }
 
 func environments(apps []api.App) string { return strings.Join(distinctEnvironments(apps), ", ") }

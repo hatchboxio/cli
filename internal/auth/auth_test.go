@@ -110,6 +110,20 @@ func TestLoginRejectsCodeFromAnotherIssuer(t *testing.T) {
 	}
 }
 
+func TestLoginRejectsCodeWithoutIssuer(t *testing.T) {
+	server := newFakeServer(t)
+	o := &OAuth{Host: server.URL, HTTP: server.Client()}
+	o.Open = func(authorize string) error {
+		u, _ := url.Parse(authorize)
+		q := u.Query()
+		go http.Get(q.Get("redirect_uri") + "?" + url.Values{"code": {"good-code"}, "state": {q.Get("state")}}.Encode())
+		return nil
+	}
+	if _, err := o.Login(context.Background(), io.Discard); err == nil || !strings.Contains(err.Error(), "an unknown server") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestLoginCancelled(t *testing.T) {
 	server := newFakeServer(t)
 	o := &OAuth{Host: server.URL, HTTP: server.Client()}
@@ -207,7 +221,7 @@ func TestLoginAcceptsAPastedAddress(t *testing.T) {
 		go func() {
 			// The browser couldn't reach the loopback address, so the user pastes it
 			io.WriteString(paste, "http://127.0.0.1:1/callback?code=evil-code&state=other-sign-in\n")
-			io.WriteString(paste, "  "+q.Get("redirect_uri")+"?"+url.Values{"code": {"good-code"}, "state": {q.Get("state")}}.Encode()+"\n")
+			io.WriteString(paste, "  "+q.Get("redirect_uri")+"?"+url.Values{"code": {"good-code"}, "state": {q.Get("state")}, "iss": {server.URL}}.Encode()+"\n")
 		}()
 		return nil
 	}

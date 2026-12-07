@@ -73,5 +73,9 @@ func (c *Client) Get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// DefaultHTTP is the HTTP client commands use.
-var DefaultHTTP = &http.Client{Timeout: 30 * time.Second}
+// DefaultHTTP is the HTTP client commands use. It never follows redirects, so a token or a
+// refresh token is only ever sent to the host itself, never to wherever a redirect points.
+var DefaultHTTP = &http.Client{
+	Timeout:       30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
