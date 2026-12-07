@@ -78,6 +78,8 @@ func newRoot() *cobra.Command {
 	root.PersistentFlags().StringVarP(&g.environment, "environment", "e", os.Getenv("HATCHBOX_ENV"), "environment of the app, like staging or production")
 	root.PersistentFlags().StringVar(&g.account, "account", "", "account name or id, when an app name is in several")
 	root.PersistentFlags().BoolVar(&g.noInput, "no-input", false, "never ask; fail instead")
+	// The output has no colour yet; accepted so commands written for the server's hatchbox work
+	root.PersistentFlags().Bool("no-color", false, "plain output")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 
 	root.AddCommand(newLogin(), newLogout(), newWhoami(), newInfo(g),

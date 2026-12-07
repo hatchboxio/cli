@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hatchboxio/cli/internal/api"
+	"github.com/hatchboxio/cli/internal/config"
 )
 
 // followEvery is how often a followed log is fetched again.
@@ -54,7 +56,11 @@ func newRestart(g *globals) *cobra.Command {
 			}
 			path := fmt.Sprintf("/api/v1/apps/%d/restart", app.ID)
 			if len(args) == 1 {
-				process, err := s.process(cmd.Context(), app, args[0])
+				processes, err := s.client.Processes(cmd.Context(), app.ID)
+				if err != nil {
+					return err
+				}
+				process, err := findProcess(app, processes, args[0])
 				if err != nil {
 					return err
 				}
@@ -76,6 +82,10 @@ func newOpen(g *globals) *cobra.Command {
 			_, app, err := sessionApp(cmd, g)
 			if err != nil {
 				return err
+			}
+			// Only a web address reaches the browser opener, never a file path or a flag
+			if _, err := config.Origin(app.DashboardURL); err != nil {
+				return fmt.Errorf("Hatchbox sent an unexpected dashboard address for %s: %q", app.Name, app.DashboardURL)
 			}
 			fmt.Fprintln(stdout(cmd), app.DashboardURL)
 			return openBrowser(app.DashboardURL)
@@ -142,7 +152,7 @@ func newStatus(g *globals) *cobra.Command {
 				fmt.Fprintf(w, "  Maintenance\ton\n")
 			}
 			for _, p := range processes {
-				where := strings.Join(serverNames(p, names), ", ")
+				where := orNone(serverNames(p, names))
 				if !p.Active {
 					where = "disabled"
 				}
@@ -158,7 +168,9 @@ func newStatus(g *globals) *cobra.Command {
 func serverNames(p api.Process, names map[int]string) []string {
 	list := []string{}
 	for _, id := range p.ServerIDs {
-		list = append(list, names[id])
+		if name, ok := names[id]; ok {
+			list = append(list, name)
+		}
 	}
 	return list
 }
@@ -170,31 +182,7 @@ func sessionApp(cmd *cobra.Command, g *globals) (*session, api.App, error) {
 		return nil, api.App{}, err
 	}
 	app, err := s.resolveApp(cmd.Context(), g)
-	if err != nil {
-		return nil, api.App{}, err
-	}
-	// The apps list leaves things out, like the dashboard address
-	full, err := s.client.App(cmd.Context(), app.ID)
-	if err != nil {
-		return nil, api.App{}, err
-	}
-	full.Account = app.Account
-	return s, full, nil
-}
-
-func (s *session) process(ctx context.Context, app api.App, name string) (api.Process, error) {
-	processes, err := s.client.Processes(ctx, app.ID)
-	if err != nil {
-		return api.Process{}, err
-	}
-	var names []string
-	for _, p := range processes {
-		if strings.EqualFold(p.Name, name) {
-			return p, nil
-		}
-		names = append(names, p.Name)
-	}
-	return api.Process{}, usageError{fmt.Errorf("%s has no process named %s. Its processes: %s", app.Name, name, strings.Join(names, ", "))}
+	return s, app, err
 }
 
 // startAndFollow starts a deploy or restart, then prints its log as it runs and fails when it
@@ -220,20 +208,30 @@ func (s *session) startAndFollow(cmd *cobra.Command, app api.App, path string, p
 	return nil
 }
 
-// follow prints the log's output as it grows, until its script finishes.
+// follow prints the log's output as it grows, until its script finishes. A deploy runs on
+// when a fetch fails, so a few failures in a row (a dropped connection, a 502) are waited out.
 func (s *session) follow(ctx context.Context, id int, out io.Writer) (api.Log, error) {
-	printed := 0
+	printed, failures := 0, 0
 	for {
 		log, err := s.client.Log(ctx, id)
-		if err != nil {
+		var apiErr *api.Error
+		switch {
+		case err != nil && (errors.As(err, &apiErr) && apiErr.Status < 500 || failures == 5):
 			return api.Log{}, err
-		}
-		if len(log.Body) > printed {
-			io.WriteString(out, log.Body[printed:])
-			printed = len(log.Body)
-		}
-		if log.Finished() {
-			return log, nil
+		case err != nil:
+			failures++
+		default:
+			failures = 0
+			if len(log.Body) > printed {
+				io.WriteString(out, log.Body[printed:])
+				printed = len(log.Body)
+			}
+			if log.Finished() {
+				if printed > 0 && !strings.HasSuffix(log.Body, "\n") {
+					io.WriteString(out, "\n")
+				}
+				return log, nil
+			}
 		}
 		select {
 		case <-ctx.Done():

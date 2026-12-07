@@ -42,6 +42,9 @@ type Target struct {
 // address when there is one, as Hatchbox itself does, otherwise at its public address.
 func NewTarget(cluster api.Cluster, server api.Server) (Target, error) {
 	t := Target{Server: server, Host: server.PublicIP, Port: server.SSHPort}
+	if t.Host == "" {
+		t.Host = server.PublicIPv6
+	}
 	if cluster.JumpHost != "" {
 		jump, err := jumpSpec(cluster)
 		if err != nil {
@@ -132,18 +135,29 @@ func Command(words []string) string {
 }
 
 // Run runs the system ssh with args, connected to this terminal, and returns its exit code.
-// Ctrl-C goes to the remote command, not to the CLI.
+// Ctrl-C reaches ssh, which ends the remote command; the CLI only waits for it. (Caught
+// rather than ignored: ssh would inherit an ignored signal and never stop.)
 func Run(args []string) (int, error) {
 	cmd := exec.Command("ssh", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	signal.Ignore(os.Interrupt)
-	defer signal.Reset(os.Interrupt)
-	err := cmd.Run()
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	return ExitCode(cmd.Run())
+}
+
+// ExitCode is how an ssh run ended: its exit code, 130 when a signal like Ctrl-C ended it,
+// or an error when it didn't run at all.
+func ExitCode(err error) (int, error) {
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	switch {
+	case err == nil:
+		return 0, nil
+	case errors.As(err, &exit) && exit.ExitCode() == -1:
+		return 130, nil
+	case errors.As(err, &exit):
 		return exit.ExitCode(), nil
-	}
-	if errors.Is(err, exec.ErrNotFound) {
+	case errors.Is(err, exec.ErrNotFound):
 		return 0, errors.New("ssh isn't installed or isn't on your PATH")
 	}
 	return 0, err

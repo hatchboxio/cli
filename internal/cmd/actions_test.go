@@ -88,7 +88,7 @@ func TestLogsFromSeveralServersArePrefixed(t *testing.T) {
 		}
 	}
 	args := sshArgs(t, log)
-	if !strings.Contains(strings.Join(args, " "), "BatchMode=yes") || args[len(args)-1] != `'hatchbox' 'logs' '-a' 'shop' 'worker' '-n' '5' '--grep' 'it'\''s'` {
+	if !strings.Contains(strings.Join(args, " "), "BatchMode=yes") || args[len(args)-1] != `'hatchbox' 'logs' '-a' 'shop' '-n' '5' '--grep' 'it'\''s' 'worker'` {
 		t.Errorf("args %q", args)
 	}
 }
@@ -115,5 +115,52 @@ func TestInfoAndStatusJSON(t *testing.T) {
 	out.Reset()
 	if code := run([]string{"status", "-a", "shop"}, &out, io.Discard); code != 0 || !strings.Contains(out.String(), "abc1234 completed") || !strings.Contains(out.String(), "worker-1") {
 		t.Errorf("status exit %d: %q", code, out.String())
+	}
+}
+
+func TestLogsSendEachServerOnlyItsProcesses(t *testing.T) {
+	log := fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
+		"GET /api/v1/apps/10/processes": jsonHandler([]any{
+			map[string]any{"id": 1, "name": "worker", "active": true, "server_ids": []int{2}},
+			map[string]any{"id": 2, "name": "web", "active": true, "server_ids": []int{3}},
+		}),
+	}, servers: []any{
+		map[string]any{"id": 3, "name": "web-1", "state": "active", "roles": []string{"web"}, "public_ip": "203.0.113.3", "ssh_port": 22},
+	}})
+	if code := run([]string{"logs", "-a", "shop", "--server", "web-1", "web", "worker"}, io.Discard, io.Discard); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if args := sshArgs(t, log); args[len(args)-1] != `'hatchbox' 'logs' '-a' 'shop' 'web'` {
+		t.Errorf("args %q", args)
+	}
+}
+
+func TestFollowWaitsOutAFailedFetch(t *testing.T) {
+	followEvery = time.Millisecond
+	fetches := 0
+	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
+		"POST /api/v1/apps/10/restart": func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"id": 77}`)) },
+		"GET /api/v1/logs/77": func(w http.ResponseWriter, _ *http.Request) {
+			fetches++
+			if fetches == 1 {
+				http.Error(w, "{}", http.StatusBadGateway)
+				return
+			}
+			w.Write([]byte(`{"id": 77, "state": "completed", "body": "restarted"}`))
+		},
+	}})
+	var out strings.Builder
+	if code := run([]string{"restart", "-a", "shop"}, &out, io.Discard); code != 0 || out.String() != "restarted\n" {
+		t.Errorf("exit %d, output %q", code, out.String())
+	}
+}
+
+func TestOpenRefusesAnAddressThatIsntAWebPage(t *testing.T) {
+	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
+		"GET /api/v1/accounts/1/apps": jsonHandler([]any{map[string]any{"id": 10, "name": "shop", "dashboard_url": "file:///etc/passwd"}}),
+	}})
+	var errOut strings.Builder
+	if code := run([]string{"open", "-a", "shop"}, io.Discard, &errOut); code != 1 || !strings.Contains(errOut.String(), "unexpected dashboard address") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
 	}
 }

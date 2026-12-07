@@ -86,7 +86,7 @@ func TestRollbackGoesBackOneRelease(t *testing.T) {
 	var deployed string
 	app := map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop", "last_deploy_sha": "ccc333"}
 	fakeHatchbox(t, fake{handle: map[string]http.HandlerFunc{
-		"GET /api/v1/apps/10": jsonHandler(app),
+		"GET /api/v1/accounts/1/apps": jsonHandler([]any{app}),
 		"GET /api/v1/apps/10/logs": func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("releases") != "true" {
 				t.Errorf("query %q", r.URL.RawQuery)

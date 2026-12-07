@@ -81,13 +81,14 @@ type Cluster struct {
 
 // Server is one of a cluster's servers.
 type Server struct {
-	ID        int      `json:"id"`
-	Name      string   `json:"name"`
-	State     string   `json:"state"`
-	Roles     []string `json:"roles"`
-	PublicIP  string   `json:"public_ip"`
-	PrivateIP string   `json:"private_ip"`
-	SSHPort   int      `json:"ssh_port"`
+	ID         int      `json:"id"`
+	Name       string   `json:"name"`
+	State      string   `json:"state"`
+	Roles      []string `json:"roles"`
+	PublicIP   string   `json:"public_ip"`
+	PublicIPv6 string   `json:"public_ipv6"`
+	PrivateIP  string   `json:"private_ip"`
+	SSHPort    int      `json:"ssh_port"`
 }
 
 // Process is one of an app's processes, with the servers in rotation that run it.

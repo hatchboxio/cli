@@ -36,11 +36,10 @@ func fakeHatchbox(t *testing.T, f fake) (sshLog string) {
 	for _, s := range servers {
 		serverIDs = append(serverIDs, s.(map[string]any)["id"].(int))
 	}
-	app := map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop"}
+	app := map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop", "dashboard_url": "https://hatchbox.test/apps/10"}
 	routes := map[string]any{
 		"/api/v1/accounts":          []any{map[string]any{"id": 1, "name": "Acme"}},
 		"/api/v1/accounts/1/apps":   []any{app},
-		"/api/v1/apps/10":           map[string]any{"id": 10, "name": "shop", "cluster_id": 5, "environment": "production", "repo_path": "acme/shop", "dashboard_url": "https://hatchbox.test/apps/10"},
 		"/api/v1/apps/10/processes": []any{map[string]any{"id": 1, "name": "worker", "active": true, "server_ids": serverIDs}},
 		"/api/v1/apps/10/domains":   []any{map[string]any{"name": "shop.example.com", "primary": true}},
 		"/api/v1/clusters/5":        map[string]any{"id": 5, "name": "Main", "deploy_strategy": "native", "jump_host": f.jumpHost, "servers": servers},
@@ -97,12 +96,14 @@ func TestRemoteCommandsPassArgumentsThrough(t *testing.T) {
 		args   []string
 		remote string
 	}{
-		"console flag":         {[]string{"console", "-a", "shop", "--sandbox"}, `'hatchbox' 'console' '-a' 'shop' '--sandbox'`},
+		"console flag":         {[]string{"console", "-a", "shop", "--sandbox"}, `'hatchbox' 'console' '-a' 'shop' '--' '--sandbox'`},
 		"app before command":   {[]string{"-a", "shop", "console"}, `'hatchbox' 'console' '-a' 'shop'`},
-		"run after --":         {[]string{"run", "-a", "shop", "--", "ls", "-la"}, `'hatchbox' 'run' '-a' 'shop' 'ls' '-la'`},
-		"rails with = flag":    {[]string{"rails", "--app=shop", "db:migrate:status"}, `'hatchbox' 'rails' '-a' 'shop' 'db:migrate:status'`},
-		"quotes reach the app": {[]string{"run", "-a", "shop", "bin/rails", "runner", "puts 'hi'"}, `'hatchbox' 'run' '-a' 'shop' 'bin/rails' 'runner' 'puts '\''hi'\'''`},
+		"run after --":         {[]string{"run", "-a", "shop", "--", "ls", "-la"}, `'hatchbox' 'run' '-a' 'shop' '--' 'ls' '-la'`},
+		"rails with = flag":    {[]string{"rails", "--app=shop", "db:migrate:status"}, `'hatchbox' 'rails' '-a' 'shop' '--' 'db:migrate:status'`},
+		"quotes reach the app": {[]string{"run", "-a", "shop", "bin/rails", "runner", "puts 'hi'"}, `'hatchbox' 'run' '-a' 'shop' '--' 'bin/rails' 'runner' 'puts '\''hi'\'''`},
 		"shell":                {[]string{"shell", "-a", "shop"}, `'hatchbox' 'shell' '-a' 'shop'`},
+		"app's own -a":         {[]string{"run", "-a", "shop", "--", "-a", "other", "env"}, `'hatchbox' 'run' '-a' 'shop' '--' '-a' 'other' 'env'`},
+		"short flag with =":    {[]string{"-a=shop", "console", "--no-input=true"}, `'hatchbox' 'console' '-a' 'shop'`},
 	}
 	for name, c := range cases {
 		log := fakeHatchbox(t, fake{})
@@ -163,6 +164,14 @@ func TestUnknownServerIsAUsageError(t *testing.T) {
 	fakeHatchbox(t, fake{})
 	var errOut strings.Builder
 	if code := run([]string{"console", "-a", "shop", "--server", "web-9"}, io.Discard, &errOut); code != 2 || !strings.Contains(errOut.String(), "Use one of: worker-1") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	}
+}
+
+func TestMissingServerToolsSuggestARedeploy(t *testing.T) {
+	fakeHatchbox(t, fake{sshExit: "127"})
+	var errOut strings.Builder
+	if code := run([]string{"console", "-a", "shop"}, io.Discard, &errOut); code != 127 || !strings.Contains(errOut.String(), "Redeploy shop") {
 		t.Errorf("exit %d, stderr %q", code, errOut.String())
 	}
 }

@@ -37,7 +37,14 @@ func newInfo(g *globals) *cobra.Command {
 			}
 			servers := ssh.Servers(cluster.Servers, processes)
 			// Empty lists stay lists in --json
-			domainNames, serverNames := []string{}, []string{}
+			domainNames, serverNames, processNames := []string{}, []string{}, []string{}
+			for _, p := range processes {
+				name := p.Name
+				if !p.Active {
+					name += " (disabled)"
+				}
+				processNames = append(processNames, name)
+			}
 			for _, d := range domains {
 				domainNames = append(domainNames, d.Name)
 			}
@@ -59,6 +66,7 @@ func newInfo(g *globals) *cobra.Command {
 					"maintenance":     app.Maintenance,
 					"cluster":         cluster.Name,
 					"strategy":        cluster.DeployStrategy,
+					"processes":       processNames,
 					"servers":         serverNames,
 					"domains":         domainNames,
 					"dashboard_url":   app.DashboardURL,
@@ -79,6 +87,7 @@ func newInfo(g *globals) *cobra.Command {
 				fmt.Fprintf(w, "  Maintenance\ton\n")
 			}
 			fmt.Fprintf(w, "  Cluster\t%s (%s)\n", cluster.Name, cluster.DeployStrategy)
+			fmt.Fprintf(w, "  Processes\t%s\n", orNone(processNames))
 			fmt.Fprintf(w, "  Servers\t%s\n", orNone(serverNames))
 			fmt.Fprintf(w, "  Domains\t%s\n", orNone(domainNames))
 			fmt.Fprintf(w, "  Dashboard\t%s\n", app.DashboardURL)
