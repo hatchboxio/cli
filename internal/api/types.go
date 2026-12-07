@@ -41,6 +41,7 @@ type App struct {
 	LastDeployAt  *time.Time `json:"last_deploy_at"`
 	LastDeploySHA string     `json:"last_deploy_sha"`
 	DashboardURL  string     `json:"dashboard_url"`
+	RepoURL       string     `json:"repo_url"` // only from GET /api/v1/apps/:id
 
 	// Account is filled in by the CLI, not the API.
 	Account Account `json:"-"`

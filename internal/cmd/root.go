@@ -84,7 +84,8 @@ func newRoot() *cobra.Command {
 		newRemote(g, "console", "[args…]", "Open a Rails console on one of the app's servers", false),
 		newRemote(g, "rails", "args…", "Run bin/rails with the app's environment, like hatchbox rails db:migrate:status", false),
 		newRemote(g, "run", "[--] command [args…]", "Run a command once with the app's environment", true),
-		newShell(g), newSSH(g), newLogs(g), newDeploy(g), newRestart(g), newStatus(g), newOpen(g))
+		newShell(g), newSSH(g), newLogs(g), newDeploy(g), newRestart(g), newStatus(g), newOpen(g),
+		newReleases(g), newRollback(g), newPromote(g))
 	for _, sub := range root.Commands() {
 		if sub.Args != nil {
 			sub.Args = usageArgs(sub.Args)

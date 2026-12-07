@@ -149,6 +149,9 @@ func appRepoPath(a api.App) string {
 	return strings.ToLower(strings.Trim(strings.TrimSuffix(a.RepoPath, ".git"), "/"))
 }
 
+// SameRepository reports whether two apps deploy from the same repository.
+func SameRepository(a, b api.App) bool { return appRepoPath(a) == appRepoPath(b) }
+
 func label(a api.App, withAccount bool) string {
 	if withAccount {
 		return fmt.Sprintf("%s (%s, %s)", a.Name, a.Environment, a.Account.Name)
